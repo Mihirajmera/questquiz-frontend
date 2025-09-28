@@ -17,11 +17,14 @@ import {
 
 interface Quiz {
   id: string;
+  _id?: string; // MongoDB ID
   title: string;
   description: string;
   totalQuestions: number;
   timeLimit: number;
   createdAt: string;
+  classId?: string;
+  className?: string;
   instructor?: {
     name: string;
   };
@@ -38,20 +41,82 @@ const QuizList: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterDifficulty, setFilterDifficulty] = useState('all');
+  const [filterClass, setFilterClass] = useState('all');
+  const [classes, setClasses] = useState<Array<{id: string, name: string}>>([]);
 
   useEffect(() => {
     fetchQuizzes();
+    fetchClasses();
   }, []);
 
   const fetchQuizzes = async () => {
     try {
       const endpoint = user?.role === 'instructor' ? '/upload/quizzes' : '/quiz/available';
+      console.log('Fetching quizzes from endpoint:', endpoint, 'for user role:', user?.role);
       const response = await axios.get(endpoint);
-      setQuizzes(response.data.quizzes);
-    } catch (error) {
+      console.log('Quizzes response:', response.data);
+      
+      // Check if response has quizzes array
+      if (!response.data || !response.data.quizzes) {
+        console.warn('No quizzes data in response:', response.data);
+        setQuizzes([]);
+        return;
+      }
+      
+      // Map MongoDB _id to id for frontend compatibility
+      const mappedQuizzes = response.data.quizzes.map((quiz: any) => ({
+        ...quiz,
+        id: quiz._id || quiz.id // Use _id if available, fallback to id
+      }));
+      
+      console.log('Mapped quizzes:', mappedQuizzes);
+      setQuizzes(mappedQuizzes);
+    } catch (error: any) {
       console.error('Error fetching quizzes:', error);
+      console.error('Error details:', {
+        status: error.response?.status,
+        statusText: error.response?.statusText,
+        data: error.response?.data,
+        message: error.message
+      });
+      
+      // Show user-friendly error message
+      if (error.response?.status === 404) {
+        console.log('Quiz endpoint not found, trying alternative...');
+        // Try alternative endpoint for students
+        if (user?.role === 'student') {
+          try {
+            const altResponse = await axios.get('/quiz/student');
+            console.log('Alternative endpoint response:', altResponse.data);
+            const mappedQuizzes = altResponse.data.quizzes?.map((quiz: any) => ({
+              ...quiz,
+              id: quiz._id || quiz.id
+            })) || [];
+            setQuizzes(mappedQuizzes);
+            return;
+          } catch (altError) {
+            console.error('Alternative endpoint also failed:', altError);
+          }
+        }
+      }
+      
+      setQuizzes([]);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchClasses = async () => {
+    try {
+      const endpoint = user?.role === 'instructor' ? '/class/instructor' : '/class/student';
+      const response = await axios.get(endpoint);
+      const mappedClasses = response.data.classes.map((cls: any) => ({
+        id: cls._id || cls.id,
+        name: cls.name
+      }));
+      setClasses(mappedClasses);
+    } catch (error) {
+      console.error('Error fetching classes:', error);
     }
   };
 
@@ -69,7 +134,8 @@ const QuizList: React.FC = () => {
   const filteredQuizzes = quizzes.filter(quiz => {
     const matchesSearch = quiz.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
                          quiz.description.toLowerCase().includes(searchTerm.toLowerCase());
-    return matchesSearch;
+    const matchesClass = filterClass === 'all' || quiz.classId === filterClass;
+    return matchesSearch && matchesClass;
   });
 
   if (loading) {
@@ -119,6 +185,20 @@ const QuizList: React.FC = () => {
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
             />
+          </div>
+          
+          <div className="flex items-center space-x-2">
+            <Filter className="w-4 h-4 text-gray-400" />
+            <select
+              value={filterClass}
+              onChange={(e) => setFilterClass(e.target.value)}
+              className="px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+            >
+              <option value="all">All Classes</option>
+              {classes.map(cls => (
+                <option key={cls.id} value={cls.id}>{cls.name}</option>
+              ))}
+            </select>
           </div>
           
           <div className="flex items-center space-x-2">
@@ -204,6 +284,13 @@ const QuizList: React.FC = () => {
                     </div>
                   )}
                   
+                  {quiz.className && (
+                    <div className="flex items-center text-sm text-blue-600">
+                      <BookOpen className="w-4 h-4 mr-2" />
+                      <span>{quiz.className}</span>
+                    </div>
+                  )}
+                  
                   {user?.role === 'instructor' && quiz.stats && (
                     <div className="flex items-center text-sm text-gray-600">
                       <TrendingUp className="w-4 h-4 mr-2" />
@@ -256,6 +343,9 @@ const QuizList: React.FC = () => {
                       <Link
                         to={`/quiz/${quiz.id}`}
                         className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center space-x-1"
+                        onClick={() => {
+                          // Quiz start functionality is working
+                        }}
                       >
                         <Play className="w-4 h-4" />
                         <span>Start Quiz</span>

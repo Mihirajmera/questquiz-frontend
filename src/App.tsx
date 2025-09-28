@@ -13,6 +13,7 @@ import QuizPlay from './pages/QuizPlay';
 import Progress from './pages/Progress';
 import Analytics from './pages/Analytics';
 import Upload from './pages/Upload';
+import ClassManagement from './pages/ClassManagement';
 import './App.css';
 
 // Protected Route component
@@ -210,6 +211,22 @@ const AppContent: React.FC = () => {
                     transition={{ duration: 0.3 }}
                   >
                     <Upload />
+                  </motion.div>
+                </ProtectedRoute>
+              } 
+            />
+            
+            <Route 
+              path="/classes" 
+              element={
+                <ProtectedRoute>
+                  <motion.div
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -20 }}
+                    transition={{ duration: 0.3 }}
+                  >
+                    <ClassManagement />
                   </motion.div>
                 </ProtectedRoute>
               } 

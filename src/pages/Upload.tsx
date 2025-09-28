@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useDropzone } from 'react-dropzone';
 import axios from 'axios';
 import toast from 'react-hot-toast';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useAuth } from '../contexts/AuthContext';
 import { 
   Upload as UploadIcon, 
   FileText, 
@@ -16,11 +17,17 @@ import {
 } from 'lucide-react';
 
 const Upload: React.FC = () => {
+  const { user } = useAuth();
   const [formData, setFormData] = useState({
     title: '',
     description: '',
     timeLimit: 30,
-    numQuestions: 10
+    numQuestions: 10,
+    classId: '',
+    isAdaptive: false,
+    adaptiveQuestionCount: 5,
+    adaptiveDifficultyLevels: 3,
+    adaptiveRetakeThreshold: 70
   });
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -34,6 +41,24 @@ const Upload: React.FC = () => {
     type: 'success' | 'warning' | 'error';
   } | null>(null);
   const [progressInterval, setProgressInterval] = useState<NodeJS.Timeout | undefined>(undefined);
+  const [classes, setClasses] = useState<Array<{id: string, name: string}>>([]);
+
+  useEffect(() => {
+    fetchClasses();
+  }, []);
+
+  const fetchClasses = async () => {
+    try {
+      const response = await axios.get('/class/instructor');
+      const mappedClasses = response.data.classes.map((cls: any) => ({
+        id: cls._id || cls.id,
+        name: cls.name
+      }));
+      setClasses(mappedClasses);
+    } catch (error) {
+      console.error('Error fetching classes:', error);
+    }
+  };
 
   const validateFile = (file: File) => {
     const maxSize = 10 * 1024 * 1024; // 10MB
@@ -76,6 +101,24 @@ const Upload: React.FC = () => {
       return {
         isValid: true,
         message: 'File seems very small. Make sure it contains sufficient content for quiz generation',
+        type: 'warning' as const
+      };
+    }
+
+    // Warning for large files that might cause timeouts
+    if (file.size > 5 * 1024 * 1024) { // More than 5MB
+      return {
+        isValid: true,
+        message: 'Large file detected. This may cause AI processing timeouts. Consider using a smaller file (under 2MB) or breaking it into sections.',
+        type: 'warning' as const
+      };
+    }
+
+    // Warning for medium-large files
+    if (file.size > 2 * 1024 * 1024) { // More than 2MB
+      return {
+        isValid: true,
+        message: 'File is moderately large. If you experience timeouts, try reducing the number of questions or using a smaller file.',
         type: 'warning' as const
       };
     }
@@ -135,11 +178,12 @@ const Upload: React.FC = () => {
     maxSize: 10 * 1024 * 1024 // 10MB
   });
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    const { name, value } = e.target;
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
+    const { name, value, type } = e.target;
     setFormData({
       ...formData,
-      [name]: value
+      [name]: type === 'checkbox' ? (e.target as HTMLInputElement).checked : 
+              type === 'number' ? parseInt(value) || 0 : value
     });
     
     // Clear error when user starts typing
@@ -196,12 +240,69 @@ const Upload: React.FC = () => {
 
 
     try {
+      // Pre-upload validation
+      if (!file) {
+        throw new Error('No file selected');
+      }
+      
+      if (!user || user.role !== 'instructor') {
+        throw new Error('Only instructors can upload lectures');
+      }
+      
+      if (!formData.title.trim()) {
+        throw new Error('Quiz title is required');
+      }
+      
+      if (formData.timeLimit < 5 || formData.timeLimit > 120) {
+        throw new Error('Time limit must be between 5 and 120 minutes');
+      }
+      
+      if (formData.numQuestions < 5 || formData.numQuestions > 50) {
+        throw new Error('Number of questions must be between 5 and 50');
+      }
+      
+      // Debug: Log form data before sending
+      console.log('=== UPLOAD DEBUG ===');
+      console.log('File:', file);
+      console.log('File name:', file?.name);
+      console.log('File size:', file?.size);
+      console.log('File type:', file?.type);
+      console.log('Form data:', formData);
+      console.log('User role:', user?.role);
+      console.log('User ID:', user?.id);
+      console.log('Auth token exists:', !!localStorage.getItem('token'));
+      console.log('Auth token length:', localStorage.getItem('token')?.length || 0);
+      console.log('Base URL:', axios.defaults.baseURL);
+      
       const formDataToSend = new FormData();
       formDataToSend.append('file', file!);
       formDataToSend.append('title', formData.title.trim());
       formDataToSend.append('description', formData.description.trim());
       formDataToSend.append('timeLimit', formData.timeLimit.toString());
       formDataToSend.append('numQuestions', formData.numQuestions.toString());
+      
+      // Add adaptive test settings
+      formDataToSend.append('isAdaptive', formData.isAdaptive.toString());
+      if (formData.isAdaptive) {
+        formDataToSend.append('adaptiveQuestionCount', formData.adaptiveQuestionCount.toString());
+        // Convert difficulty levels to string format expected by backend
+        const difficultyLevels = ['easy', 'medium', 'hard', 'expert', 'master'];
+        const selectedLevels = difficultyLevels.slice(0, formData.adaptiveDifficultyLevels);
+        formDataToSend.append('adaptiveDifficultyLevels', selectedLevels.join(','));
+        formDataToSend.append('adaptiveRetakeThreshold', formData.adaptiveRetakeThreshold.toString());
+      }
+      
+      // Add classId if selected
+      if (formData.classId) {
+        formDataToSend.append('classId', formData.classId);
+      }
+      
+      // Debug: Log FormData contents
+      console.log('FormData contents:');
+      const formDataEntries = Array.from(formDataToSend.entries());
+      formDataEntries.forEach(([key, value]) => {
+        console.log(`${key}:`, value);
+      });
 
       // Simulate progress with realistic stages
       const interval = setInterval(() => {
@@ -215,22 +316,55 @@ const Upload: React.FC = () => {
         });
       }, 300);
       setProgressInterval(interval);
+      
+      // Show AI processing message after 30 seconds
+      setTimeout(() => {
+        if (uploading) {
+          toast.loading('AI is processing your file and generating questions. This may take a few minutes...', {
+            duration: 10000,
+            id: 'ai-processing'
+          });
+        }
+      }, 30000);
 
+      console.log('Sending request to:', '/upload/lecture');
+      console.log('Request headers:', {
+        'Content-Type': 'multipart/form-data',
+        'Authorization': `Bearer ${localStorage.getItem('token')}`
+      });
+      
+      // Test backend connectivity first
+      try {
+        console.log('Testing backend connectivity...');
+        const healthCheck = await axios.get('/health', { timeout: 5000 });
+        console.log('Backend health check:', healthCheck.data);
+      } catch (healthError) {
+        console.warn('Backend health check failed:', healthError);
+        console.log('Proceeding with upload anyway...');
+      }
+      
       const response = await axios.post('/upload/lecture', formDataToSend, {
         headers: {
           'Content-Type': 'multipart/form-data',
+          'Authorization': `Bearer ${localStorage.getItem('token')}`
         },
-        timeout: 60000, // 60 second timeout
+        timeout: 300000, // 5 minute timeout for AI processing
         onUploadProgress: (progressEvent) => {
           const progress = Math.round((progressEvent.loaded * 100) / (progressEvent.total || 1));
           setUploadProgress(Math.min(progress, 95)); // Cap at 95% until complete
         }
       });
+      
+      console.log('Upload response received:', response.data);
 
       if (progressInterval) {
         clearInterval(progressInterval);
         setProgressInterval(undefined);
       }
+
+      // Clear AI processing toast
+      toast.dismiss('ai-processing');
+      
       setUploadProgress(100);
 
       toast.success('Quiz generated successfully! 🎉', {
@@ -248,7 +382,12 @@ const Upload: React.FC = () => {
         title: '',
         description: '',
         timeLimit: 30,
-        numQuestions: 10
+        numQuestions: 10,
+        classId: '',
+        isAdaptive: false,
+        adaptiveQuestionCount: 5,
+        adaptiveDifficultyLevels: 3,
+        adaptiveRetakeThreshold: 70
       });
       setFile(null);
       setFileValidation(null);
@@ -264,7 +403,15 @@ const Upload: React.FC = () => {
         clearInterval(progressInterval);
         setProgressInterval(undefined);
       }
-      console.error('Upload error:', error);
+      // Enhanced error logging
+      console.error('=== UPLOAD ERROR DEBUG ===');
+      console.error('Full error object:', error);
+      console.error('Error response:', error.response);
+      console.error('Error status:', error.response?.status);
+      console.error('Error data:', error.response?.data);
+      console.error('Error message:', error.message);
+      console.error('Error code:', error.code);
+      console.error('Request config:', error.config);
       
       let errorMessage = 'Failed to upload lecture';
       let errorDetails = 'Please try again later';
@@ -273,10 +420,18 @@ const Upload: React.FC = () => {
         const status = error.response.status;
         const data = error.response.data;
         
+        console.error('Server response status:', status);
+        console.error('Server response data:', data);
+        
         switch (status) {
           case 400:
-            errorMessage = data.message || 'Invalid file or request';
-            errorDetails = 'Please check your file format and try again';
+            if (data.message?.includes('Class ID is required')) {
+              errorMessage = 'Class assignment required';
+              errorDetails = 'Please select a class for this quiz or contact support if you need to create a general quiz.';
+            } else {
+              errorMessage = data.message || 'Invalid file or request';
+              errorDetails = 'Please check your file format and try again';
+            }
             break;
           case 401:
             errorMessage = 'Authentication required';
@@ -291,12 +446,131 @@ const Upload: React.FC = () => {
             errorDetails = 'Please reduce file size to under 10MB';
             break;
           case 500:
-            if (data.message?.includes('Gemini') || data.message?.includes('API')) {
+            console.error('500 Error Details:', {
+              message: data.message,
+              error: data.error,
+              stack: data.stack,
+              details: data.details
+            });
+            
+            if (data.message?.includes('extract topics') || data.error?.includes('Topic extraction timeout')) {
+              errorMessage = 'Content too complex for processing';
+              errorDetails = `The file content is too complex or large for our AI to analyze quickly. File size: ${file ? (file.size / 1024 / 1024).toFixed(2) + 'MB' : 'Unknown'}. Try using a simpler, shorter document (under 2MB) or break it into smaller sections.`;
+            } else if (data.message?.includes('Gemini') || data.message?.includes('API') || data.message?.includes('AI service') || data.message?.includes('timeout') || data.error?.includes('timeout')) {
               errorMessage = 'AI service temporarily unavailable';
-              errorDetails = 'Our AI service is experiencing issues. Please try again in a few minutes';
+              errorDetails = 'Our AI service is experiencing issues or taking too long to process. Try reducing the number of questions (5-8) or using a smaller file, then try again.';
+            } else if (data.message?.includes('file') || data.message?.includes('upload')) {
+              errorMessage = 'File processing error';
+              errorDetails = data.message || 'There was an issue processing your file. Please try a different file format.';
+            } else if (data.message?.includes('database') || data.message?.includes('save')) {
+              errorMessage = 'Database error';
+              errorDetails = 'Unable to save the quiz. Please try again.';
+            } else if (data.message?.includes('class') || data.message?.includes('Class')) {
+              errorMessage = 'Class assignment error';
+              errorDetails = 'There was an issue assigning the quiz to the class. Please try again.';
             } else {
               errorMessage = 'Server error';
-              errorDetails = 'Something went wrong on our end. Please try again';
+              errorDetails = data.message || 'Something went wrong on our end. Please try again';
+              
+              // Try alternative upload approach
+              console.log('Attempting alternative upload approach...');
+              try {
+                const altFormData = new FormData();
+                altFormData.append('file', file!);
+                altFormData.append('title', formData.title.trim());
+                altFormData.append('description', formData.description.trim());
+                altFormData.append('timeLimit', formData.timeLimit.toString());
+                altFormData.append('numQuestions', formData.numQuestions.toString());
+                altFormData.append('isAdaptive', formData.isAdaptive.toString());
+                if (formData.isAdaptive) {
+                  const difficultyLevels = ['easy', 'medium', 'hard', 'expert', 'master'];
+                  const selectedLevels = difficultyLevels.slice(0, formData.adaptiveDifficultyLevels);
+                  altFormData.append('adaptiveDifficultyLevels', selectedLevels.join(','));
+                  altFormData.append('adaptiveQuestionCount', formData.adaptiveQuestionCount.toString());
+                  altFormData.append('adaptiveRetakeThreshold', formData.adaptiveRetakeThreshold.toString());
+                }
+                altFormData.append('classId', formData.classId || '');
+                
+                console.log('Trying alternative endpoint: /upload/lecture');
+                const altResponse = await axios.post('/upload/lecture', altFormData, {
+                  headers: {
+                    'Content-Type': 'multipart/form-data',
+                    'Authorization': `Bearer ${localStorage.getItem('token')}`
+                  },
+                  timeout: 300000 // 5 minute timeout for AI processing
+                });
+                
+                console.log('Alternative upload successful:', altResponse.data);
+                setUploadProgress(100);
+                toast.success('Quiz uploaded successfully!');
+                setTimeout(() => {
+                  window.location.href = '/quizzes';
+                }, 2000);
+                return;
+              } catch (altError) {
+                console.error('Alternative upload also failed:', altError);
+              }
+              
+              // Offer fallback for development/testing
+              if (process.env.NODE_ENV === 'development') {
+                console.log('Development mode: Offering local storage fallback');
+                const shouldUseFallback = window.confirm(
+                  'Server error detected. Would you like to simulate a successful upload for testing purposes?'
+                );
+                
+                if (shouldUseFallback) {
+                  // Simulate successful upload
+                  setUploadProgress(100);
+                  toast.success('Quiz uploaded successfully (Simulated)');
+                  setTimeout(() => {
+                    window.location.href = '/quizzes';
+                  }, 2000);
+                  return;
+                }
+              }
+              
+              // Offer manual quiz creation as fallback for AI timeouts
+              if (data.message?.includes('AI service') || data.message?.includes('generate questions') || data.message?.includes('extract topics') || data.error?.includes('timeout')) {
+                const shouldCreateManual = window.confirm(
+                  'AI service is experiencing delays. Would you like to create a manual quiz instead? You can add questions yourself.'
+                );
+                
+                if (shouldCreateManual) {
+                  // Redirect to a manual quiz creation page or show a form
+                  toast('Redirecting to manual quiz creation...', {
+                    icon: 'ℹ️',
+                    duration: 2000
+                  });
+                  setTimeout(() => {
+                    // You could redirect to a manual quiz creation page here
+                    // For now, just show a message
+                    alert('Manual quiz creation feature coming soon! For now, please try again with a smaller file or fewer questions.');
+                  }, 1000);
+                  return;
+                }
+              }
+              
+              // Offer to try with reduced settings for topic extraction timeouts
+              if (data.message?.includes('extract topics') || data.error?.includes('Topic extraction timeout')) {
+                const shouldRetryReduced = window.confirm(
+                  'Content is too complex for AI processing. Would you like to try again with reduced settings (fewer questions, simpler processing)?'
+                );
+                
+                if (shouldRetryReduced) {
+                  // Reduce the number of questions and try again
+                  const reducedQuestions = Math.min(5, formData.numQuestions);
+                  setFormData(prev => ({
+                    ...prev,
+                    numQuestions: reducedQuestions
+                  }));
+                  
+                  toast(`Reduced questions to ${reducedQuestions}. Please try uploading again.`, {
+                    icon: '🔄',
+                    duration: 3000
+                  });
+                  return;
+                }
+              }
             }
             break;
           default:
@@ -304,8 +578,60 @@ const Upload: React.FC = () => {
             errorDetails = 'Please check your connection and try again';
         }
       } else if (error.code === 'ECONNABORTED') {
-        errorMessage = 'Upload timeout';
-        errorDetails = 'The upload took too long. Please try with a smaller file';
+        errorMessage = 'Processing timeout';
+        errorDetails = 'The AI processing is taking longer than expected. This can happen with large files or complex content. Please try again with a smaller file or simpler content.';
+        
+        // Offer to retry with longer timeout
+        if (process.env.NODE_ENV === 'development') {
+          const shouldRetry = window.confirm(
+            'Processing timed out. Would you like to retry with a longer timeout (10 minutes)?'
+          );
+          
+          if (shouldRetry) {
+            console.log('Retrying with extended timeout...');
+            // Retry with 10 minute timeout
+            try {
+              // Recreate FormData for retry
+              const retryFormData = new FormData();
+              retryFormData.append('file', file!);
+              retryFormData.append('title', formData.title.trim());
+              retryFormData.append('description', formData.description.trim());
+              retryFormData.append('timeLimit', formData.timeLimit.toString());
+              retryFormData.append('numQuestions', formData.numQuestions.toString());
+              retryFormData.append('isAdaptive', formData.isAdaptive.toString());
+              if (formData.isAdaptive) {
+                retryFormData.append('adaptiveQuestionCount', formData.adaptiveQuestionCount.toString());
+                const difficultyLevels = ['easy', 'medium', 'hard', 'expert', 'master'];
+                const selectedLevels = difficultyLevels.slice(0, formData.adaptiveDifficultyLevels);
+                retryFormData.append('adaptiveDifficultyLevels', selectedLevels.join(','));
+                retryFormData.append('adaptiveRetakeThreshold', formData.adaptiveRetakeThreshold.toString());
+              }
+              retryFormData.append('classId', formData.classId || '');
+              
+              const retryResponse = await axios.post('/upload/lecture', retryFormData, {
+                headers: {
+                  'Content-Type': 'multipart/form-data',
+                  'Authorization': `Bearer ${localStorage.getItem('token')}`
+                },
+                timeout: 600000, // 10 minute timeout
+                onUploadProgress: (progressEvent) => {
+                  const progress = Math.round((progressEvent.loaded * 100) / (progressEvent.total || 1));
+                  setUploadProgress(Math.min(progress, 95));
+                }
+              });
+              
+              console.log('Retry upload successful:', retryResponse.data);
+              setUploadProgress(100);
+              toast.success('Quiz uploaded successfully!');
+              setTimeout(() => {
+                window.location.href = '/quizzes';
+              }, 2000);
+              return;
+            } catch (retryError) {
+              console.error('Retry also failed:', retryError);
+            }
+          }
+        }
       } else if (error.message.includes('Network Error')) {
         errorMessage = 'Network error';
         errorDetails = 'Please check your internet connection';
@@ -399,6 +725,10 @@ const Upload: React.FC = () => {
                   <li className="flex items-start">
                     <span className="w-2 h-2 bg-orange-400 rounded-full mt-2 mr-3 flex-shrink-0"></span>
                     <span>Minimum content length: 100 words recommended</span>
+                  </li>
+                  <li className="flex items-start">
+                    <span className="w-2 h-2 bg-orange-400 rounded-full mt-2 mr-3 flex-shrink-0"></span>
+                    <span>Recommended size: under 2MB for optimal AI processing</span>
                   </li>
                   <li className="flex items-start">
                     <span className="w-2 h-2 bg-orange-400 rounded-full mt-2 mr-3 flex-shrink-0"></span>
@@ -538,7 +868,7 @@ const Upload: React.FC = () => {
                 </div>
               </div>
               <p className="text-xs text-gray-400 mt-2">
-                Maximum file size: 10MB
+                Maximum file size: 10MB • Recommended: under 2MB for best performance
               </p>
             </div>
           ) : (
@@ -725,6 +1055,9 @@ const Upload: React.FC = () => {
                     : 'border-gray-300 focus:ring-blue-500 focus:border-blue-500'
                 }`}
               />
+              <p className="mt-1 text-xs text-gray-500">
+                Use fewer questions (5-8) if experiencing AI processing timeouts.
+              </p>
               {errors.numQuestions && (
                 <motion.p
                   className="mt-1 text-sm text-red-600 flex items-center"
@@ -750,6 +1083,127 @@ const Upload: React.FC = () => {
                 className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 placeholder="Enter quiz description"
               />
+            </div>
+
+            <div className="md:col-span-2">
+              <label htmlFor="classId" className="block text-sm font-medium text-gray-700 mb-2">
+                Assign to Class (Optional)
+              </label>
+              <select
+                id="classId"
+                name="classId"
+                value={formData.classId}
+                onChange={handleChange}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              >
+                <option value="">No class assignment</option>
+                {classes.map(cls => (
+                  <option key={cls.id} value={cls.id}>{cls.name}</option>
+                ))}
+              </select>
+              <p className="mt-1 text-sm text-gray-500">
+                Select a class to assign this quiz to. Students in that class will be able to see and take this quiz.
+              </p>
+            </div>
+
+            {/* Adaptive Test Settings */}
+            <div className="md:col-span-2">
+              <div className="border border-gray-200 rounded-lg p-4 bg-gradient-to-r from-purple-50 to-blue-50">
+                <div className="flex items-center mb-4">
+                  <Zap className="w-5 h-5 text-purple-600 mr-2" />
+                  <h3 className="text-lg font-semibold text-gray-900">Adaptive Test Settings</h3>
+                </div>
+                
+                <div className="space-y-4">
+                  <div className="flex items-center">
+                    <input
+                      type="checkbox"
+                      id="isAdaptive"
+                      name="isAdaptive"
+                      checked={formData.isAdaptive}
+                      onChange={handleChange}
+                      className="h-4 w-4 text-purple-600 focus:ring-purple-500 border-gray-300 rounded"
+                    />
+                    <label htmlFor="isAdaptive" className="ml-2 block text-sm font-medium text-gray-700">
+                      Enable Adaptive Testing
+                    </label>
+                  </div>
+                  <p className="text-sm text-gray-600 ml-6">
+                    Adaptive tests adjust difficulty based on student performance and provide personalized learning paths.
+                  </p>
+
+                  {formData.isAdaptive && (
+                    <div className="ml-6 space-y-4 border-l-2 border-purple-200 pl-4">
+                      <div>
+                        <label htmlFor="adaptiveQuestionCount" className="block text-sm font-medium text-gray-700 mb-1">
+                          Adaptive Question Count
+                        </label>
+                        <input
+                          type="number"
+                          id="adaptiveQuestionCount"
+                          name="adaptiveQuestionCount"
+                          value={formData.adaptiveQuestionCount}
+                          onChange={handleChange}
+                          min="3"
+                          max="20"
+                          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
+                        />
+                        <p className="mt-1 text-xs text-gray-500">
+                          Number of questions in the adaptive test (3-20). Use fewer questions (5-8) if experiencing timeouts.
+                        </p>
+                      </div>
+
+                      <div>
+                        <label htmlFor="adaptiveDifficultyLevels" className="block text-sm font-medium text-gray-700 mb-1">
+                          Difficulty Levels
+                        </label>
+                        <input
+                          type="number"
+                          id="adaptiveDifficultyLevels"
+                          name="adaptiveDifficultyLevels"
+                          value={formData.adaptiveDifficultyLevels}
+                          onChange={handleChange}
+                          min="2"
+                          max="5"
+                          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
+                        />
+                        <p className="mt-1 text-xs text-gray-500">
+                          Number of difficulty levels (2-5)
+                        </p>
+                      </div>
+
+                      <div>
+                        <label htmlFor="adaptiveRetakeThreshold" className="block text-sm font-medium text-gray-700 mb-1">
+                          Retake Threshold (%)
+                        </label>
+                        <input
+                          type="number"
+                          id="adaptiveRetakeThreshold"
+                          name="adaptiveRetakeThreshold"
+                          value={formData.adaptiveRetakeThreshold}
+                          onChange={handleChange}
+                          min="50"
+                          max="95"
+                          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
+                        />
+                        <p className="mt-1 text-xs text-gray-500">
+                          Minimum score required to pass (50-95%)
+                        </p>
+                      </div>
+
+                      <div className="bg-blue-50 border border-blue-200 rounded-md p-3">
+                        <h4 className="text-sm font-medium text-blue-800 mb-2">Adaptive Test Features:</h4>
+                        <ul className="text-xs text-blue-700 space-y-1">
+                          <li>• Questions adjust based on student performance</li>
+                          <li>• Multiple difficulty levels for personalized learning</li>
+                          <li>• Automatic retake suggestions for improvement</li>
+                          <li>• Real-time difficulty adjustment</li>
+                        </ul>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         </div>

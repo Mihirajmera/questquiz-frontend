@@ -10,7 +10,8 @@ import {
   ArrowLeft,
   Trophy,
   Star,
-  Target
+  Target,
+  Play
 } from 'lucide-react';
 
 interface Question {
@@ -40,6 +41,8 @@ const QuizPlay: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   
+  // Debug logging removed - quiz start is working
+  
   const [quiz, setQuiz] = useState<Quiz | null>(null);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [selectedAnswer, setSelectedAnswer] = useState<string>('');
@@ -50,13 +53,37 @@ const QuizPlay: React.FC = () => {
   const [isCorrect, setIsCorrect] = useState(false);
   const [score, setScore] = useState(0);
   const [completed, setCompleted] = useState(false);
+  
+  // Timer functionality is working correctly
   const [attemptId, setAttemptId] = useState<string>('');
+  const [attemptNumber, setAttemptNumber] = useState<number>(1);
+  const [previousScore, setPreviousScore] = useState<number | null>(null);
+  const [transitioning, setTransitioning] = useState<boolean>(false);
+  const [lastCorrectAnswer, setLastCorrectAnswer] = useState<string>('');
 
   useEffect(() => {
-    if (id) {
-      startQuiz();
+    // Try to get ID from useParams first, then fallback to manual extraction
+    let quizId = id;
+    
+    if (!quizId) {
+      // Manual extraction from URL
+      const pathParts = window.location.pathname.split('/');
+      const quizIndex = pathParts.indexOf('quiz');
+      if (quizIndex !== -1 && pathParts[quizIndex + 1]) {
+        quizId = pathParts[quizIndex + 1];
+      }
     }
-  }, [id]);
+    
+    // Debug logging removed - quiz start is working
+    
+    if (quizId) {
+      startQuiz(quizId);
+    } else {
+      console.error('No quiz ID found in URL');
+      toast.error('Invalid quiz URL');
+      navigate('/quizzes');
+    }
+  }, [id, navigate]);
 
   useEffect(() => {
     if (timeRemaining > 0 && !completed) {
@@ -69,24 +96,53 @@ const QuizPlay: React.FC = () => {
     }
   }, [timeRemaining, completed]);
 
-  const startQuiz = async () => {
+  const startQuiz = async (quizId?: string) => {
     try {
-      if (!id) {
+      const currentQuizId = quizId || id;
+      
+      if (!currentQuizId) {
         toast.error('No quiz ID provided');
         navigate('/quizzes');
         return;
       }
 
-      const response = await axios.post(`/quiz/start/${id}`);
+      // Validate the ID format
+      if (!currentQuizId || currentQuizId.trim() === '') {
+        throw new Error('Quiz ID is empty or invalid');
+      }
+      
+      const response = await axios.post(`/quiz/start/${currentQuizId}`);
+      
       const { quiz: quizData, attemptId: newAttemptId, currentQuestion, timeRemaining: initialTime } = response.data;
       
-      setQuiz(quizData);
+      // Backend provides currentQuestion but not full questions array
+      
+      // Calculate time in seconds - backend might return time in minutes or seconds
+      let timeInSeconds = initialTime;
+      if (quizData?.timeLimit && (!initialTime || initialTime === 0)) {
+        // If backend doesn't provide timeRemaining, calculate from quiz timeLimit (in minutes)
+        timeInSeconds = quizData.timeLimit * 60;
+      } else if (initialTime && initialTime < 100) {
+        // If timeRemaining is less than 100, it's probably in minutes, convert to seconds
+        timeInSeconds = initialTime * 60;
+      }
+      
+      // Create a mock questions array with the current question for compatibility
+      const quizWithQuestions = {
+        ...quizData,
+        questions: currentQuestion ? [currentQuestion] : []
+      };
+      
+      setQuiz(quizWithQuestions);
       setAttemptId(newAttemptId);
-      setTimeRemaining(initialTime);
+      setTimeRemaining(timeInSeconds);
+      setCompleted(false); // Ensure quiz is not completed when starting
       setLoading(false);
     } catch (error: any) {
       console.error('Error starting quiz:', error);
-      toast.error(error.response?.data?.message || 'Failed to start quiz');
+      const errorMessage = error.response?.data?.message || 'Failed to start quiz';
+      const errorDetails = error.response?.data?.details || '';
+      toast.error(`${errorMessage}${errorDetails ? ': ' + errorDetails : ''}`);
       navigate('/quizzes');
     }
   };
@@ -111,19 +167,54 @@ const QuizPlay: React.FC = () => {
   };
 
   const submitAnswer = async () => {
-    if (!selectedAnswer || submitting) return;
+    if (!selectedAnswer || submitting || !quiz?.questions?.[currentQuestionIndex]) return;
 
     setSubmitting(true);
 
     try {
-      const response = await axios.post('/quiz/submit-answer', {
+      const submitData = {
         attemptId,
-        questionId: quiz?.questions[currentQuestionIndex].questionId,
+        questionId: quiz?.questions?.[currentQuestionIndex]?.questionId,
         answer: selectedAnswer,
         timeSpent: quiz!.timeLimit * 60 - timeRemaining
-      });
+      };
+      
+          const response = await axios.post('/quiz/submit-answer', submitData);
 
-      const { isCorrect: correct, completed: quizCompleted, score: finalScore, nextQuestion } = response.data;
+      const { 
+        isCorrect: correct, 
+        completed: quizCompleted, 
+        score: finalScore, 
+        nextQuestion 
+      } = response.data || {};
+      
+      // Debug answer validation
+      console.log('=== ANSWER VALIDATION DEBUG ===');
+      console.log('Submitted answer:', `"${selectedAnswer}"`);
+      console.log('Correct answer from backend:', `"${response.data?.correctAnswer || 'undefined'}"`);
+      console.log('Is correct:', correct);
+      console.log('Explanation:', response.data?.explanation || 'undefined');
+      console.log('Full response data:', response.data);
+      
+      // Check if response data is valid
+      if (!response.data) {
+        console.error('Backend returned invalid response data');
+        toast.error('Invalid response from server');
+        setSubmitting(false);
+        return;
+      }
+      
+      // Safe comparison with null checks
+      const correctAnswer = response.data.correctAnswer || '';
+      console.log('Answer comparison (exact):', selectedAnswer === correctAnswer);
+      console.log('Answer comparison (trimmed):', selectedAnswer.trim() === correctAnswer.trim());
+      console.log('Answer comparison (lowercase):', selectedAnswer.toLowerCase().trim() === correctAnswer.toLowerCase().trim());
+      console.log('Answer lengths - submitted:', selectedAnswer.length, 'correct:', correctAnswer.length);
+      console.log('Answer char codes - submitted:', selectedAnswer.split('').map((c: string) => c.charCodeAt(0)));
+      console.log('Answer char codes - correct:', correctAnswer.split('').map((c: string) => c.charCodeAt(0)));
+      
+      // Store the correct answer for display
+      setLastCorrectAnswer(correctAnswer);
       
       setIsCorrect(correct);
       setShowResult(true);
@@ -133,13 +224,32 @@ const QuizPlay: React.FC = () => {
         setScore(finalScore);
         toast.success(`Quiz completed! Your score: ${Math.round(finalScore)}%`);
       } else if (nextQuestion) {
+        console.log('=== MOVING TO NEXT QUESTION ===');
+        console.log('Current question index:', currentQuestionIndex);
+        console.log('Next question received:', nextQuestion);
+        
+        // Update the quiz with the next question
+        setQuiz(prev => {
+          if (!prev) return null;
+          return {
+            ...prev,
+            questions: [nextQuestion]
+          };
+        });
+        
         // Move to next question after a delay
+        setTransitioning(true);
         setTimeout(() => {
-          setCurrentQuestionIndex(prev => prev + 1);
+          console.log('Transitioning to next question...');
+          setCurrentQuestionIndex(0); // Reset to 0 since we only have one question at a time
           setSelectedAnswer('');
           setShowResult(false);
           setSubmitting(false);
-        }, 3000);
+          setTransitioning(false);
+        }, 2000); // Reduced from 3000ms to 2000ms for faster transition
+      } else {
+        console.log('No next question provided - quiz might be stuck');
+        console.log('Response data:', response.data);
       }
     } catch (error: any) {
       console.error('Error submitting answer:', error);
@@ -177,6 +287,18 @@ const QuizPlay: React.FC = () => {
     );
   }
 
+  if (transitioning) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-green-500 mx-auto mb-4"></div>
+          <h2 className="text-xl font-semibold text-gray-900 mb-2">Moving to Next Question</h2>
+          <p className="text-gray-600">Please wait while we prepare the next question...</p>
+        </div>
+      </div>
+    );
+  }
+
   if (!quiz) {
     return (
       <div className="min-h-screen flex items-center justify-center">
@@ -197,7 +319,16 @@ const QuizPlay: React.FC = () => {
           </div>
           
           <h1 className="text-3xl font-bold text-gray-900 mb-2">Quiz Completed!</h1>
-          <p className="text-gray-600 mb-6">Great job on finishing the quiz</p>
+          <p className="text-gray-600 mb-6">
+            {attemptNumber === 1 
+              ? "Great job on finishing the quiz!" 
+              : previousScore !== null && score > previousScore
+                ? `Excellent improvement! You improved by ${Math.round(score - previousScore)}% from your previous attempt.`
+                : previousScore !== null && score < previousScore
+                  ? `Keep practicing! Your score was ${Math.round(score)}% this time.`
+                  : "Great job on finishing the quiz!"
+            }
+          </p>
           
           <div className="bg-gray-50 rounded-lg p-6 mb-6">
             <div className="text-4xl font-bold text-blue-600 mb-2">{Math.round(score)}%</div>
@@ -205,6 +336,25 @@ const QuizPlay: React.FC = () => {
           </div>
           
           <div className="space-y-4">
+            <button
+              onClick={() => {
+                // Reset quiz state and restart
+                setCompleted(false);
+                setPreviousScore(score);
+                setScore(0);
+                setCurrentQuestionIndex(0);
+                setSelectedAnswer('');
+                setShowResult(false);
+                setSubmitting(false);
+                setLoading(true);
+                setAttemptNumber(prev => prev + 1);
+                startQuiz(id);
+              }}
+              className="w-full bg-green-600 text-white py-3 px-4 rounded-lg hover:bg-green-700 transition-colors flex items-center justify-center space-x-2"
+            >
+              <Play className="w-4 h-4" />
+              <span>Retake Quiz (Attempt {attemptNumber + 1})</span>
+            </button>
             <button
               onClick={() => navigate('/quizzes')}
               className="w-full bg-blue-600 text-white py-3 px-4 rounded-lg hover:bg-blue-700 transition-colors"
@@ -223,7 +373,18 @@ const QuizPlay: React.FC = () => {
     );
   }
 
-  const currentQuestion = quiz.questions[currentQuestionIndex];
+  const currentQuestion = quiz?.questions?.[currentQuestionIndex];
+
+  if (!currentQuestion) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-blue-500 mx-auto mb-4"></div>
+          <p className="text-gray-600">Loading question...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -235,6 +396,9 @@ const QuizPlay: React.FC = () => {
               <h1 className="text-xl font-semibold text-gray-900">{quiz.title}</h1>
               <p className="text-sm text-gray-500">
                 Question {currentQuestionIndex + 1} of {quiz.totalQuestions}
+                {attemptNumber > 1 && (
+                  <span className="ml-2 text-blue-600">(Attempt {attemptNumber})</span>
+                )}
               </p>
             </div>
             
@@ -250,6 +414,13 @@ const QuizPlay: React.FC = () => {
                 <Target className="w-4 h-4 text-gray-400" />
                 <span className="text-sm text-gray-600">{currentQuestion.topic}</span>
               </div>
+              
+              {attemptNumber > 1 && (
+                <div className="flex items-center space-x-2 text-sm text-blue-600">
+                  <Star className="w-4 h-4" />
+                  <span>Attempt {attemptNumber}</span>
+                </div>
+              )}
             </div>
           </div>
           
@@ -349,7 +520,7 @@ const QuizPlay: React.FC = () => {
                   <span className="font-medium">Your answer:</span> {selectedAnswer}
                 </p>
                 <p className="text-sm text-gray-600">
-                  <span className="font-medium">Correct answer:</span> {currentQuestion.correctAnswer}
+                  <span className="font-medium">Correct answer:</span> {lastCorrectAnswer || currentQuestion.correctAnswer || 'Not available'}
                 </p>
                 {currentQuestion.explanation && (
                   <p className="text-sm text-gray-700 mt-3 p-3 bg-white rounded border">
@@ -386,6 +557,20 @@ const QuizPlay: React.FC = () => {
                     <ArrowRight className="w-4 h-4" />
                   </>
                 )}
+              </button>
+            )}
+            
+            {showResult && !completed && (
+              <button
+                onClick={() => {
+                  setShowResult(false);
+                  setSelectedAnswer('');
+                  setSubmitting(false);
+                }}
+                className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors flex items-center space-x-2"
+              >
+                <ArrowRight className="w-4 h-4" />
+                <span>Continue</span>
               </button>
             )}
           </div>

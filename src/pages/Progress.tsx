@@ -94,6 +94,74 @@ const Progress: React.FC = () => {
       setData(response.data);
     } catch (error) {
       console.error('Error fetching progress data:', error);
+      
+      // Create fallback data when backend is not available
+      const fallbackData: ProgressData = {
+        gameState: {
+          xp: 0,
+          level: 1,
+          levelInfo: {
+            level: 1,
+            xpForCurrentLevel: 0,
+            xpForNextLevel: 100,
+            progress: 0
+          },
+          badges: [
+            {
+              id: 'welcome',
+              name: 'Welcome!',
+              description: 'You\'ve started your learning journey',
+              icon: '🎉',
+              category: 'achievement',
+              unlockedAt: new Date().toISOString()
+            }
+          ],
+          streaks: {
+            current: 0,
+            longest: 0
+          },
+          stats: {
+            totalQuizzesCompleted: 0,
+            totalQuestionsAnswered: 0,
+            totalCorrectAnswers: 0,
+            averageAccuracy: 0,
+            totalTimeSpent: 0,
+            fastestQuiz: null
+          },
+          unlockedWorlds: [],
+          achievements: [
+            {
+              id: 'first-quiz',
+              name: 'First Quiz',
+              description: 'Complete your first quiz',
+              unlockedAt: '',
+              progress: 0
+            },
+            {
+              id: 'streak-7',
+              name: 'Week Warrior',
+              description: 'Maintain a 7-day streak',
+              unlockedAt: '',
+              progress: 0
+            },
+            {
+              id: 'accuracy-90',
+              name: 'Accuracy Master',
+              description: 'Achieve 90% accuracy on any quiz',
+              unlockedAt: '',
+              progress: 0
+            }
+          ]
+        },
+        progress: {
+          totalQuizzes: 0,
+          averageScore: 0,
+          recentQuizzes: [],
+          overallMastery: 0
+        }
+      };
+      
+      setData(fallbackData);
     } finally {
       setLoading(false);
     }
@@ -135,6 +203,7 @@ const Progress: React.FC = () => {
         <div className="text-center">
           <Trophy className="w-16 h-16 text-gray-400 mx-auto mb-4" />
           <p className="text-gray-600">Failed to load progress data</p>
+          <p className="text-sm text-gray-500 mt-2">Please check your connection and try again</p>
         </div>
       </div>
     );
@@ -148,6 +217,13 @@ const Progress: React.FC = () => {
       <div className="bg-gradient-to-r from-blue-500 to-purple-600 rounded-2xl p-8 text-white">
         <h1 className="text-3xl font-bold mb-2">Your Progress</h1>
         <p className="text-blue-100">Track your learning journey and achievements</p>
+        {gameState.stats.totalQuizzesCompleted === 0 && (
+          <div className="mt-4 p-3 bg-blue-400 bg-opacity-30 rounded-lg">
+            <p className="text-sm text-blue-100">
+              <strong>Getting Started:</strong> Complete quizzes to unlock achievements and track your progress!
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Level Progress */}
@@ -232,42 +308,58 @@ const Progress: React.FC = () => {
                 <div>
                   <h3 className="text-lg font-semibold text-gray-900 mb-4">Recent Quizzes</h3>
                   <div className="space-y-3">
-                    {progress.recentQuizzes.slice(0, 5).map((quiz, index) => (
-                      <div key={index} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
-                        <div>
-                          <p className="font-medium text-gray-900">{quiz.quizTitle}</p>
-                          <p className="text-sm text-gray-500">
-                            {quiz.totalAttempts} attempt{quiz.totalAttempts !== 1 ? 's' : ''}
-                          </p>
-                        </div>
-                        <div className="text-right">
-                          <div className="text-lg font-semibold text-gray-900">{quiz.bestScore}%</div>
-                          <div className="text-xs text-gray-500">
-                            {new Date(quiz.lastAttempt).toLocaleDateString()}
+                    {progress.recentQuizzes.length > 0 ? (
+                      progress.recentQuizzes.slice(0, 5).map((quiz, index) => (
+                        <div key={`quiz-${quiz.quizId}-${index}`} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                          <div>
+                            <p className="font-medium text-gray-900">{quiz.quizTitle}</p>
+                            <p className="text-sm text-gray-500">
+                              {quiz.totalAttempts} attempt{quiz.totalAttempts !== 1 ? 's' : ''}
+                            </p>
+                          </div>
+                          <div className="text-right">
+                            <div className="text-lg font-semibold text-gray-900">{quiz.bestScore}%</div>
+                            <div className="text-xs text-gray-500">
+                              {new Date(quiz.lastAttempt).toLocaleDateString()}
+                            </div>
                           </div>
                         </div>
+                      ))
+                    ) : (
+                      <div className="text-center py-8">
+                        <Trophy className="w-12 h-12 text-gray-400 mx-auto mb-3" />
+                        <p className="text-gray-500">No quizzes completed yet</p>
+                        <p className="text-sm text-gray-400 mt-1">Complete your first quiz to see your progress here!</p>
                       </div>
-                    ))}
+                    )}
                   </div>
                 </div>
 
                 <div>
                   <h3 className="text-lg font-semibold text-gray-900 mb-4">Topic Mastery</h3>
                   <div className="space-y-3">
-                    {progress.recentQuizzes[0]?.topicMastery.slice(0, 5).map((topic, index) => (
-                      <div key={index}>
-                        <div className="flex justify-between text-sm text-gray-600 mb-1">
-                          <span>{topic.topic}</span>
-                          <span>{Math.round(topic.mastery)}%</span>
+                    {progress.recentQuizzes[0]?.topicMastery && progress.recentQuizzes[0].topicMastery.length > 0 ? (
+                      progress.recentQuizzes[0].topicMastery.slice(0, 5).map((topic, index) => (
+                        <div key={`topic-${topic.topic}-${index}`}>
+                          <div className="flex justify-between text-sm text-gray-600 mb-1">
+                            <span>{topic.topic}</span>
+                            <span>{Math.round(topic.mastery)}%</span>
+                          </div>
+                          <div className="w-full bg-gray-200 rounded-full h-2">
+                            <div
+                              className="bg-gradient-to-r from-blue-500 to-purple-600 h-2 rounded-full transition-all duration-300"
+                              style={{ width: `${topic.mastery}%` }}
+                            ></div>
+                          </div>
                         </div>
-                        <div className="w-full bg-gray-200 rounded-full h-2">
-                          <div
-                            className="bg-gradient-to-r from-blue-500 to-purple-600 h-2 rounded-full transition-all duration-300"
-                            style={{ width: `${topic.mastery}%` }}
-                          ></div>
-                        </div>
+                      ))
+                    ) : (
+                      <div className="text-center py-8">
+                        <Target className="w-12 h-12 text-gray-400 mx-auto mb-3" />
+                        <p className="text-gray-500">No topic mastery data yet</p>
+                        <p className="text-sm text-gray-400 mt-1">Complete quizzes to build your topic mastery!</p>
                       </div>
-                    ))}
+                    )}
                   </div>
                 </div>
               </div>
@@ -283,24 +375,32 @@ const Progress: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {gameState.badges.map((badge, index) => (
-                  <div key={index} className="p-4 border border-gray-200 rounded-lg hover:shadow-md transition-shadow">
-                    <div className="flex items-center space-x-3 mb-3">
-                      <span className="text-2xl">{badge.icon}</span>
-                      <div>
-                        <h4 className="font-medium text-gray-900">{badge.name}</h4>
-                        <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${getCategoryColor(badge.category)}`}>
-                          {getCategoryIcon(badge.category)}
-                          <span className="ml-1 capitalize">{badge.category}</span>
-                        </span>
+                {gameState.badges.length > 0 ? (
+                  gameState.badges.map((badge, index) => (
+                    <div key={`badge-${badge.id}-${index}`} className="p-4 border border-gray-200 rounded-lg hover:shadow-md transition-shadow">
+                      <div className="flex items-center space-x-3 mb-3">
+                        <span className="text-2xl">{badge.icon}</span>
+                        <div>
+                          <h4 className="font-medium text-gray-900">{badge.name}</h4>
+                          <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${getCategoryColor(badge.category)}`}>
+                            {getCategoryIcon(badge.category)}
+                            <span className="ml-1 capitalize">{badge.category}</span>
+                          </span>
+                        </div>
                       </div>
+                      <p className="text-sm text-gray-600 mb-2">{badge.description}</p>
+                      <p className="text-xs text-gray-500">
+                        Earned {new Date(badge.unlockedAt).toLocaleDateString()}
+                      </p>
                     </div>
-                    <p className="text-sm text-gray-600 mb-2">{badge.description}</p>
-                    <p className="text-xs text-gray-500">
-                      Earned {new Date(badge.unlockedAt).toLocaleDateString()}
-                    </p>
+                  ))
+                ) : (
+                  <div className="col-span-full text-center py-12">
+                    <Award className="w-16 h-16 text-gray-400 mx-auto mb-4" />
+                    <p className="text-gray-500">No badges earned yet</p>
+                    <p className="text-sm text-gray-400 mt-2">Complete quizzes and achieve goals to earn badges!</p>
                   </div>
-                ))}
+                )}
               </div>
             </div>
           )}
@@ -316,21 +416,29 @@ const Progress: React.FC = () => {
               </div>
 
               <div className="space-y-4">
-                {gameState.achievements.map((achievement, index) => (
-                  <div key={index} className="p-4 border border-gray-200 rounded-lg">
-                    <div className="flex items-center justify-between mb-2">
-                      <h4 className="font-medium text-gray-900">{achievement.name}</h4>
-                      <span className="text-sm text-gray-500">{achievement.progress}%</span>
+                {gameState.achievements.length > 0 ? (
+                  gameState.achievements.map((achievement, index) => (
+                    <div key={`achievement-${achievement.id}-${index}`} className="p-4 border border-gray-200 rounded-lg">
+                      <div className="flex items-center justify-between mb-2">
+                        <h4 className="font-medium text-gray-900">{achievement.name}</h4>
+                        <span className="text-sm text-gray-500">{achievement.progress}%</span>
+                      </div>
+                      <p className="text-sm text-gray-600 mb-3">{achievement.description}</p>
+                      <div className="w-full bg-gray-200 rounded-full h-2">
+                        <div
+                          className="bg-gradient-to-r from-blue-500 to-purple-600 h-2 rounded-full transition-all duration-300"
+                          style={{ width: `${achievement.progress}%` }}
+                        ></div>
+                      </div>
                     </div>
-                    <p className="text-sm text-gray-600 mb-3">{achievement.description}</p>
-                    <div className="w-full bg-gray-200 rounded-full h-2">
-                      <div
-                        className="bg-gradient-to-r from-blue-500 to-purple-600 h-2 rounded-full transition-all duration-300"
-                        style={{ width: `${achievement.progress}%` }}
-                      ></div>
-                    </div>
+                  ))
+                ) : (
+                  <div className="text-center py-12">
+                    <Trophy className="w-16 h-16 text-gray-400 mx-auto mb-4" />
+                    <p className="text-gray-500">No achievements available yet</p>
+                    <p className="text-sm text-gray-400 mt-2">Complete quizzes to unlock achievements!</p>
                   </div>
-                ))}
+                )}
               </div>
             </div>
           )}

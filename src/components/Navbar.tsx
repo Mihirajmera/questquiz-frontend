@@ -12,7 +12,8 @@ import {
   Menu, 
   X,
   Home,
-  Sparkles
+  Sparkles,
+  Users
 } from 'lucide-react';
 
 const Navbar: React.FC = () => {
@@ -33,12 +34,14 @@ const Navbar: React.FC = () => {
   const navItems = user?.role === 'instructor' 
     ? [
         { path: '/dashboard', label: 'Dashboard', icon: Home },
+        { path: '/classes', label: 'Classes', icon: Users },
         { path: '/upload', label: 'Upload', icon: Upload },
         { path: '/quizzes', label: 'My Quizzes', icon: BookOpen },
         { path: '/analytics', label: 'Analytics', icon: BarChart3 },
       ]
     : [
         { path: '/dashboard', label: 'Dashboard', icon: Home },
+        { path: '/classes', label: 'Classes', icon: Users },
         { path: '/quizzes', label: 'Quizzes', icon: BookOpen },
         { path: '/progress', label: 'Progress', icon: Trophy },
       ];

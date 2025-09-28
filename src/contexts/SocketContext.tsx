@@ -21,21 +21,31 @@ export const SocketProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
   useEffect(() => {
     if (user) {
-      const newSocket = io(process.env.REACT_APP_SOCKET_URL || 'http://localhost:5000', {
+      console.log('Initializing Socket.io connection to:', process.env.REACT_APP_SOCKET_URL || 'http://localhost:8000');
+      const newSocket = io(process.env.REACT_APP_SOCKET_URL || 'http://localhost:8000', {
         auth: {
           userId: user.id,
           role: user.role
-        }
+        },
+        transports: ['websocket', 'polling'], // Fallback to polling if WebSocket fails
+        timeout: 20000, // 20 second timeout
+        forceNew: true // Force new connection
       });
 
       newSocket.on('connect', () => {
         setConnected(true);
-        console.log('Connected to server');
+        console.log('Connected to server via Socket.io');
       });
 
-      newSocket.on('disconnect', () => {
+      newSocket.on('disconnect', (reason) => {
         setConnected(false);
-        console.log('Disconnected from server');
+        console.log('Disconnected from server:', reason);
+      });
+
+      newSocket.on('connect_error', (error) => {
+        console.error('Socket.io connection error:', error);
+        console.log('Note: If you see "WebSocket connection to ws://localhost:3000/ws failed", this is likely from a browser extension or external script, not our application.');
+        setConnected(false);
       });
 
       setSocket(newSocket);
